@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neon Air Drawing</title>
+    
+    <!-- MediaPipe dependencies -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #0d0d0d;
+            color: #fff;
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            user-select: none;
+        }
+
+        /* Mirrored canvas layers to match webcam naturally */
+        .layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            transform: scaleX(-1); 
+            pointer-events: none; 
+        }
+
+        #drawCanvas { z-index: 1; }
+        #uiCanvas { z-index: 2; }
+
+        /* The webcam feed */
+        #videoElement {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            width: 240px;
+            height: 180px;
+            border-radius: 12px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+            transform: scaleX(-1);
+            z-index: 3;
+            border: 2px solid rgba(255,255,255,0.1);
+            object-fit: cover;
+            background: #222;
+        }
+
+        /* UI Controls overlay */
+        .controls {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 10;
+            background: rgba(15, 15, 15, 0.7);
+            padding: 24px;
+            border-radius: 16px;
+            border: 1px solid rgba(255,255,255,0.1);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+        }
+
+        h1 {
+            margin: 0;
+            font-size: 1.4rem;
+            font-weight: 700;
+            background: linear-gradient(90deg, #00ffff, #ff00ff);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            letter-spacing: 0.5px;
+        }
+
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .control-group label {
+            font-size: 0.85rem;
+            color: #aaa;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            font-weight: 600;
+        }
+
+        .row {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+
+        input[type="color"] {
+            appearance: none;
+            border: none;
+            width: 44px;
+            height: 44px;
+            border-radius: 10px;
+            cursor: pointer;
+            background: transparent;
+            padding: 0;
+        }
+        input[type="color"]::-webkit-color-swatch-wrapper {
+            padding: 0;
+        }
+        input[type="color"]::-webkit-color-swatch {
+            border: none;
+            border-radius: 10px;
+            box-shadow: 0 0 15px var(--glow-color, rgba(0,0,0,0.5));
+            border: 2px solid rgba(255,255,255,0.2);
+        }
+
+        input[type="range"] {
+            -webkit-appearance: none;
+            width: 180px;
+            height: 6px;
+            background: rgba(255,255,255,0.1);
+            border-radius: 3px;
+            outline: none;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #fff;
+            cursor: pointer;
+            box-shadow: 0 0 10px rgba(255,255,255,0.5);
+        }
+
+        #status {
+            margin-top: 10px;
+            font-size: 0.95rem;
+            padding: 10px 14px;
+            border-radius: 10px;
+            background: rgba(0,0,0,0.4);
+            display: inline-block;
+            text-align: center;
+            font-weight: bold;
+            transition: all 0.2s ease;
+            letter-spacing: 1px;
+            border: 1px solid rgba(255,255,255,0.05);
+        }
+
+        .status-draw { color: #00ff00; text-shadow: 0 0 10px rgba(0,255,0,0.5); }
+        .status-pause { color: #ffff00; }
+        .status-erase { color: #ff3333; text-shadow: 0 0 10px rgba(255,51,51,0.5); }
+        .status-none { color: #666; }
+
+        .instructions {
+            margin-top: 10px;
+            font-size: 0.9rem;
+            color: #888;
+            line-height: 1.8;
+            background: rgba(255,255,255,0.03);
+            padding: 15px;
+            border-radius: 10px;
+        }
+        .instructions span {
+            color: #eee;
+            font-weight: 600;
+            display: inline-block;
+            width: 130px;
+        }
+        
+        #clearBtn {
+            margin-top: 10px;
+            padding: 12px;
+            background: rgba(255,255,255,0.05);
+            border: 1px solid rgba(255,255,255,0.15);
+            color: #fff;
+            border-radius: 10px;
+            cursor: pointer;
+            font-family: inherit;
+            font-weight: 600;
+            transition: all 0.2s;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        #clearBtn:hover {
+            background: rgba(255,255,255,0.15);
+            box-shadow: 0 0 15px rgba(255,255,255,0.1);
+        }
+        #clearBtn:active {
+            transform: scale(0.98);
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Camera Feed -->
+    <video id="videoElement" autoplay playsinline></video>
+
+    <!-- Canvas Layers -->
+    <canvas id="drawCanvas" class="layer"></canvas>
+    <canvas id="uiCanvas" class="layer"></canvas>
+
+    <!-- Interactive Overlay -->
+    <div class="controls">
+        <h1>Neon Air Draw</h1>
+        
+        <div class="control-group">
+            <label>Neon Color</label>
+            <div class="row">
+                <input type="color" id="colorPicker" value="#00ffff">
+            </div>
+        </div>
+
+        <div class="control-group">
+            <label>Brush Thickness</label>
+            <div class="row">
+                <input type="range" id="thicknessSlider" min="2" max="40" value="8">
+            </div>
+        </div>
+
+        <div id="status" class="status-none">WAITING FOR CAMERA...</div>
+
+        <div class="instructions">
+            <div><span>☝️ Index Finger:</span> Draw trail</div>
+            <div><span>✊ Closed Fist:</span> Pause (hover)</div>
+            <div><span>🖐️ Open Palm:</span> Eraser brush</div>
+        </div>
+        
+        <button id="clearBtn">Clear Canvas</button>
+    </div>
+
+    <script>
+        const videoElement = document.getElementById('videoElement');
+        const drawCanvas = document.getElementById('drawCanvas');
+        const drawCtx = drawCanvas.getContext('2d', { willReadFrequently: true });
+        const uiCanvas = document.getElementById('uiCanvas');
+        const uiCtx = uiCanvas.getContext('2d');
+        
+        const colorPicker = document.getElementById('colorPicker');
+        const thicknessSlider = document.getElementById('thicknessSlider');
+        const statusText = document.getElementById('status');
+        const clearBtn = document.getElementById('clearBtn');
+
+        // Dynamic glow on color picker
+        colorPicker.addEventListener('input', (e) => {
+            e.target.style.setProperty('--glow-color', e.target.value);
+        });
+        colorPicker.style.setProperty('--glow-color', colorPicker.value);
+
+        // Clear button
+        clearBtn.addEventListener('click', () => {
+            drawCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+        });
+
+        // Setup Canvases and handle resize without losing drawing
+        function resize() {
+            let tempCanvas = null;
+            if (drawCanvas.width > 0 && drawCanvas.height > 0) {
+                tempCanvas = document.createElement('canvas');
+                tempCanvas.width = drawCanvas.width;
+                tempCanvas.height = drawCanvas.height;
+                tempCanvas.getContext('2d').drawImage(drawCanvas, 0, 0);
+            }
+
+            drawCanvas.width = window.innerWidth;
+            drawCanvas.height = window.innerHeight;
+            uiCanvas.width = window.innerWidth;
+            uiCanvas.height = window.innerHeight;
+
+            if (tempCanvas) {
+                drawCtx.drawImage(tempCanvas, 0, 0);
+            }
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Drawing State
+        let isDrawing = false;
+        let lastX = 0;
+        let lastY = 0;
+
+        // Helper to check finger states
+        function getFingers(landmarks) {
+            // A finger is "up" if its tip (e.g. 8) is higher (lower y) than its PIP joint (e.g. 6)
+            const isIndexUp = landmarks[8].y < landmarks[6].y;
+            const isMiddleUp = landmarks[12].y < landmarks[10].y;
+            const isRingUp = landmarks[16].y < landmarks[14].y;
+            const isPinkyUp = landmarks[20].y < landmarks[18].y;
+            return { isIndexUp, isMiddleUp, isRingUp, isPinkyUp };
+        }
+
+        function detectGesture(landmarks) {
+            const { isIndexUp, isMiddleUp, isRingUp, isPinkyUp } = getFingers(landmarks);
+            const upCount = [isIndexUp, isMiddleUp, isRingUp, isPinkyUp].filter(Boolean).length;
+            
+            if (upCount >= 3) return "erase"; // 3 or 4 fingers up -> open palm eraser
+            if (isIndexUp && upCount === 1) return "draw"; // Only index finger -> draw
+            if (upCount === 0) return "pause"; // No fingers -> closed fist
+            
+            return "pause"; // Default fallback
+        }
+
+        function setStatus(gesture) {
+            statusText.innerText = `GESTURE: ${gesture.toUpperCase()}`;
+            statusText.className = '';
+            statusText.classList.add(`status-${gesture}`);
+        }
+
+        // MediaPipe Results Callback
+        function onResults(results) {
+            uiCtx.clearRect(0, 0, uiCanvas.width, uiCanvas.height);
+            
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                const gesture = detectGesture(landmarks);
+                
+                setStatus(gesture);
+                
+                // Draw skeleton on UI layer
+                drawConnectors(uiCtx, landmarks, HAND_CONNECTIONS, {color: 'rgba(255, 255, 255, 0.15)', lineWidth: 2});
+                drawLandmarks(uiCtx, landmarks, {color: 'rgba(255, 255, 255, 0.4)', lineWidth: 1, radius: 2});
+
+                // Calculate positions mapping from 0-1 to canvas size
+                const x = landmarks[8].x * drawCanvas.width;
+                const y = landmarks[8].y * drawCanvas.height;
+                const thickness = parseInt(thicknessSlider.value, 10);
+                const color = colorPicker.value;
+
+                if (gesture === 'draw') {
+                    // Render neon cursor
+                    uiCtx.beginPath();
+                    uiCtx.arc(x, y, thickness / 2, 0, 2 * Math.PI);
+                    uiCtx.fillStyle = '#fff';
+                    uiCtx.shadowBlur = 15;
+                    uiCtx.shadowColor = color;
+                    uiCtx.fill();
+                    uiCtx.shadowBlur = 0; // reset
+
+                    if (!isDrawing) {
+                        isDrawing = true;
+                        lastX = x;
+                        lastY = y;
+                    }
+
+                    // Draw the neon trail on the persistent canvas
+                    drawCtx.beginPath();
+                    drawCtx.moveTo(lastX, lastY);
+                    drawCtx.lineTo(x, y);
+                    
+                    // Outer glow
+                    drawCtx.strokeStyle = color;
+                    drawCtx.lineWidth = thickness;
+                    drawCtx.lineCap = 'round';
+                    drawCtx.lineJoin = 'round';
+                    drawCtx.shadowBlur = thickness * 1.5;
+                    drawCtx.shadowColor = color;
+                    drawCtx.stroke();
+                    
+                    // Inner white core for extreme neon effect
+                    drawCtx.lineWidth = thickness * 0.3;
+                    drawCtx.strokeStyle = '#fff';
+                    drawCtx.shadowBlur = thickness * 0.5;
+                    drawCtx.stroke();
+                    
+                    // Reset shadow for next operations
+                    drawCtx.shadowBlur = 0;
+
+                    lastX = x;
+                    lastY = y;
+
+                } else if (gesture === 'erase') {
+                    isDrawing = false;
+                    
+                    // Center the eraser brush at the base of the middle finger (palm center approx)
+                    const ex = landmarks[9].x * drawCanvas.width;
+                    const ey = landmarks[9].y * drawCanvas.height;
+                    const eraserRadius = 80;
+
+                    // Draw eraser cursor on UI layer
+                    uiCtx.beginPath();
+                    uiCtx.arc(ex, ey, eraserRadius, 0, 2 * Math.PI);
+                    uiCtx.fillStyle = 'rgba(255, 50, 50, 0.15)';
+                    uiCtx.strokeStyle = 'rgba(255, 50, 50, 0.6)';
+                    uiCtx.lineWidth = 2;
+                    uiCtx.fill();
+                    uiCtx.stroke();
+
+                    // Perform erasing on permanent canvas using destination-out
+                    drawCtx.globalCompositeOperation = 'destination-out';
+                    drawCtx.beginPath();
+                    drawCtx.arc(ex, ey, eraserRadius, 0, 2 * Math.PI);
+                    drawCtx.fill();
+                    drawCtx.globalCompositeOperation = 'source-over'; // restore
+                    
+                } else {
+                    isDrawing = false;
+                    
+                    // Hover/Pause cursor
+                    uiCtx.beginPath();
+                    uiCtx.arc(x, y, 4, 0, 2 * Math.PI);
+                    uiCtx.fillStyle = 'rgba(255, 255, 255, 0.4)';
+                    uiCtx.fill();
+                }
+            } else {
+                setStatus('none');
+                statusText.innerText = 'NO HAND DETECTED';
+                isDrawing = false;
+            }
+        }
+
+        // Initialize MediaPipe Hands
+        const hands = new Hands({locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+        }});
+        
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.7,
+            minTrackingConfidence: 0.7
+        });
+        
+        hands.onResults(onResults);
+
+        // Initialize Camera
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                await hands.send({image: videoElement});
+            },
+            width: 640,
+            height: 480
+        });
+        
+        camera.start().catch(err => {
+            console.error(err);
+            statusText.innerText = 'CAMERA ERROR';
+            statusText.className = 'status-erase';
+        });
+    </script>
+</body>
+</html>
